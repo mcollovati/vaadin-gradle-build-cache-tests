@@ -148,7 +148,9 @@ jobs:
       # Persist the populated local build-cache under a run-scoped key so the
       # matching warm job can restore it on a fresh runner. The key is unique
       # per (run_id, run_attempt) — Actions cache writes are write-once, and
-      # including run_attempt lets "Re-run all jobs" write a fresh cache.
+      # including run_attempt lets "Re-run all jobs" write a fresh cache
+      # ("Re-run failed jobs" writes none: see the warm restore's
+      # `restore-keys`).
       #
       # Only the cc-off leg saves. Both legs populate an equivalent cache, but
       # the key is deliberately NOT scoped by matrix.cc: the warm job restores
@@ -230,14 +232,22 @@ jobs:
         with:
           add-job-summary: 'on-failure'
 
-      # Restore the exact cache the matching cold job wrote. We hard-fail on a
+      # Restore the cache the matching cold job wrote. We hard-fail on a
       # cache miss because the warm assertion is meaningless without the cold
       # output — a silent pass on a cold cache would defeat this matrix.
+      #
+      # `key` is this attempt's own entry (first run, or "Re-run all jobs");
+      # `restore-keys` falls back to the newest entry of the same run, for
+      # "Re-run failed jobs", which re-runs these warm jobs but reuses the
+      # cold jobs that passed, so no entry is saved for this attempt. The
+      # prefix ends at `run_id-`, so it never reaches another run's cache.
       - name: Restore Gradle local build-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches/build-cache-1
           key: gradle-build-cache-published-${{ matrix.project }}-${{ needs.resolve-version.outputs.vaadin-version }}-${{ needs.resolve-version.outputs.flow-version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-cache-published-${{ matrix.project }}-${{ needs.resolve-version.outputs.vaadin-version }}-${{ needs.resolve-version.outputs.flow-version }}-${{ github.run_id }}-
           fail-on-cache-miss: true
 
       - name: Make scripts executable

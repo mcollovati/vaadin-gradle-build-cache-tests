@@ -426,7 +426,12 @@ of `build-cache-published.yml`'s platform-plugin path. Three jobs:
 3. `scenarios-warm` (matrix) restores the matching cold cache on a
    fresh runner and runs `--cache=warm`. `fail-on-cache-miss: true`
    on the restore step is deliberate: a silent pass on a cold cache
-   would defeat the matrix. The job is gated on `build-flow` success,
+   would defeat the matrix. The restore also has a `restore-keys`
+   fallback to the same key minus `run_attempt` (prefix ending at
+   `run_id-`): "Re-run failed jobs" re-runs the warm jobs downstream of a
+   failed cold one but reuses the cold jobs that passed, so no entry
+   exists for the new attempt and the exact key alone would miss. The
+   job is gated on `build-flow` success,
    **not** all-cold success, so warm entries whose cold counterpart
    failed fail loudly (cache miss) instead of being silently skipped.
 4. `report` (job name *Summary*), `if: !cancelled()`, `needs` both
