@@ -456,7 +456,8 @@ what we think.
 ## Adding a new test project
 
 1. Create `new-project/` with its own `build.gradle`, `settings.gradle`,
-   Gradle wrapper, and the same `src/main/java/com/example/` layout
+   Gradle wrapper, a `gradle.properties` symlink to
+   `../gradle.properties`, and the same `src/main/java/com/example/` layout
    (`Application.java`, `HelloView.java`, `PlainService.java`) and
    `src/main/resources/{application,messages}.properties` as the
    existing subprojects — scenarios B–G edit those exact paths
@@ -497,7 +498,8 @@ what we think.
    place of `com.vaadin.flow`, no `mavenLocal()`, and
    `com.vaadin:flow:${flowVersion}` resolved from Central/prereleases)
    and `settings.gradle`, plus **symlinks** `src -> ../../new-project/src`,
-   `gradle -> ../../new-project/gradle`, `gradlew`, `gradlew.bat`. A
+   `gradle -> ../../new-project/gradle`, `gradlew`, `gradlew.bat`,
+   and `gradle.properties -> ../../gradle.properties`. A
    multi-module mirror keeps the wrapper symlinks at the top level but
    needs one `src` symlink **per module** (see `platform/multimodule-jar`,
    which has `lib/src` and `web/src`). Then
@@ -514,6 +516,12 @@ what we think.
 - `settings.gradle` in every subproject pins the plugin via
   `resolutionStrategy.eachPlugin` reading `-PflowVersion`, so the same
   `build.gradle` works against any locally-installed Flow snapshot.
+- Default versions (`flowVersion`, `vaadinVersion`) are set only in the root
+  `gradle.properties`. Gradle reads that file only from a build's own root
+  directory, so every project, `platform/` mirror and `fixtures/demo-addon`
+  has a `gradle.properties` symlink to it, and a new project needs one too.
+  `build-cache-published.yml` reads the same file when its `vaadin_version`
+  input is empty.
 - The Gradle wrapper is committed in every subproject; the runner
   prefers it but honours `GRADLE_BIN` overrides.
 - Per-scenario logs (`scenario-*.log`, `warm.log`) are written into

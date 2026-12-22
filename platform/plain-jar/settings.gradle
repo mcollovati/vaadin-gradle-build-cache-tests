@@ -9,7 +9,7 @@ pluginManagement {
     // itself, so the plugin version is the Vaadin version — never the Flow
     // version. The version is supplied here so build.gradle can request the
     // plugin without a literal version.
-    def vaadinVersion = providers.gradleProperty('vaadinVersion').getOrElse('25.2.3')
+    def vaadinVersion = providers.gradleProperty('vaadinVersion').get()
     plugins {
         id 'com.vaadin' version "${vaadinVersion}"
     }

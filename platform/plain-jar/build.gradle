@@ -14,7 +14,7 @@ plugins {
     id 'com.vaadin'
 }
 
-def flowVersion = providers.gradleProperty('flowVersion').getOrElse('25.2.4')
+def flowVersion = providers.gradleProperty('flowVersion').get()
 
 // No mavenLocal(): published mode deliberately resolves everything from
 // Central / the Vaadin pre-releases repo, never a locally-built Flow.

@@ -391,6 +391,10 @@ Actions cache storage) is usable on a fresh runner.
   echo "$FLOW_VERSION"   # e.g. 25.2-SNAPSHOT
   ```
 
+The default Flow and Vaadin versions are set only in the root
+`gradle.properties`, which every project symlinks. `-PflowVersion` and
+`-PvaadinVersion` override them.
+
 ### Run one project
 
 ```bash
@@ -649,6 +653,8 @@ the workflow is not exercising what we think it is.
 ```
 .
 ├── README.md                          # this file
+├── gradle.properties                  # default Flow and Vaadin versions; every
+│                                      #   project has a symlink to it
 ├── .github/workflows/
 │   ├── build-cache.yml                # source mode (builds Flow from a ref)
 │   └── build-cache-published.yml      # published mode (Central / pre-releases)

@@ -712,8 +712,8 @@ echo "Using gradle binary: ${GRADLE_BIN}"
 # Default OFF and *explicitly* so: the CC-off pass is only meaningful with the
 # configuration cache actually off, and it must stay immune to an ambient
 # org.gradle.configuration-cache=true in the user's ~/.gradle/gradle.properties
-# (this repo ships no gradle.properties of its own to shadow one). Gradle 9.3
-# still defaults to off, but the suite must not depend on that.
+# (the repo's gradle.properties only sets versions, so it does not shadow
+# one). Gradle 9.3 still defaults to off, but the suite must not depend on that.
 CC_FLAG=(--no-configuration-cache)
 
 # Flags for the CC pass. --configuration-cache-problems=fail is already Gradle
