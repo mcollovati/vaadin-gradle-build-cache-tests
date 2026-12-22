@@ -4,7 +4,7 @@ pluginManagement {
         gradlePluginPortal()
         maven { url = 'https://maven.vaadin.com/vaadin-prereleases' }
     }
-    def flowVersion = providers.gradleProperty('flowVersion').getOrElse('25.2-SNAPSHOT')
+    def flowVersion = providers.gradleProperty('flowVersion').get()
     resolutionStrategy {
         eachPlugin {
             if (requested.id.id == 'com.vaadin.flow') {

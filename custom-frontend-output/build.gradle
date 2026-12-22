@@ -4,7 +4,7 @@ plugins {
     id 'com.vaadin.flow'
 }
 
-def flowVersion = providers.gradleProperty('flowVersion').getOrElse('25.2-SNAPSHOT')
+def flowVersion = providers.gradleProperty('flowVersion').get()
 
 repositories {
     mavenLocal()

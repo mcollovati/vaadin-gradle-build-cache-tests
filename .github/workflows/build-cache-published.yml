@@ -1,5 +1,5 @@
 name: Gradle build-cache validation (published)
-run-name: "Gradle build-cache validation (published) - Vaadin ${{ github.event.inputs.vaadin_version }}"
+run-name: "Gradle build-cache validation (published) - Vaadin ${{ github.event.inputs.vaadin_version || '(repo default)' }}"
 
 # Counterpart of build-cache.yml that validates the Flow Gradle plugin's
 # build-cache wiring against a PUBLISHED Vaadin release instead of a
@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       vaadin_version:
-        description: "Vaadin platform version to test against (25+). Final/beta/rc from Maven Central; alpha/SNAPSHOT from vaadin-prereleases."
-        required: true
-        default: "25.2.3"
+        description: "Vaadin platform version to test against (25+). Final/beta/rc from Maven Central; alpha/SNAPSHOT from vaadin-prereleases. Leave empty for the default in gradle.properties."
+        required: false
+        default: ""
       flow_version:
         description: "Optional Flow version override. Leave empty to derive it from the Vaadin version."
         required: false
@@ -50,6 +50,10 @@ jobs:
           FLOW_OVERRIDE: ${{ github.event.inputs.flow_version }}
         run: |
           set -euo pipefail
+          if [[ -z "${VAADIN_VERSION}" ]]; then
+            VAADIN_VERSION="$(sed -n 's/^vaadinVersion=//p' gradle.properties)"
+            echo "Using the default Vaadin version from gradle.properties: ${VAADIN_VERSION}"
+          fi
           if [[ -n "${FLOW_OVERRIDE}" ]]; then
             flow="${FLOW_OVERRIDE}"
             echo "Using Flow version override: ${flow}"
@@ -62,7 +66,7 @@ jobs:
 
       - name: Write resolution summary
         env:
-          VAADIN_VERSION: ${{ github.event.inputs.vaadin_version }}
+          VAADIN_VERSION: ${{ steps.resolve.outputs.vaadin_version }}
           FLOW_VERSION: ${{ steps.resolve.outputs.flow_version }}
           FLOW_OVERRIDE: ${{ github.event.inputs.flow_version }}
         run: |

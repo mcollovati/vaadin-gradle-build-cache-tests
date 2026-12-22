@@ -8,7 +8,7 @@ plugins {
     id 'java-library'
 }
 
-def flowVersion = providers.gradleProperty('flowVersion').getOrElse('25.3-SNAPSHOT')
+def flowVersion = providers.gradleProperty('flowVersion').get()
 
 repositories {
     mavenLocal()
