@@ -221,6 +221,13 @@ Cache-hit guards (FROM-CACHE, signature unchanged):
   two builds of an unchanged tree — vaadin/flow#25387; FROM-CACHE means
   Gradle discarded and restored outputs it should have recognised as
   current (how the bug reads once the second key is in the cache).
+  - The archive task (`ARCHIVE_TASK`) must be UP-TO-DATE in the second build
+    too (`assert_archive_up_to_date`). `ARCHIVE_CC_RACE=1` (only `shaded-jar`)
+    turns that into a warning in the CC pass: tasks run in parallel there, and
+    `sourcesJar`'s `doFirst` can restore `flow-build-info.json` before Gradle
+    fingerprints `shadowJar`, so the file is an input in one build and gone in
+    the next. A race in the Flow plugin, 6 of 7 repeat builds on `main`, still
+    there with vaadin/flow#28180.
   - **Requires the configuration cache.** Measured against Vaadin 25.2.6:
     without `--configuration-cache` the repeat build is UP-TO-DATE even on
     the broken plugin, so the CC-off pass's copy of this scenario is only a
@@ -408,7 +415,7 @@ Cache-miss guards (NOT FROM-CACHE):
   plugin copies `flow-build-info.json` in from the archive task's `doFirst` and
   deletes it after the build, so it is no input of that task. It shows only when
   the bundle is unchanged. `shaded-jar` is red already at M-1, after a wipe,
-  but only in the CC-off pass (its CC pass is green, cause not known):
+  in the CC-off pass (its CC pass can be green, through the race noted under I):
   `shadowJar` is cacheable and restores the `off` archive. Hence M runs **last**, after L.
 
 ## CI workflow
@@ -495,7 +502,8 @@ what we think.
    generic tree copy) need no per-project setup.
 2. Add a `case` branch in `scripts/run-project.sh` setting
    `BUILD_TASK`, `ARCHIVE_GLOB`, and `BUNDLE_PREFIX`. A multi-module
-   project also overrides `MODULE_DIR` (path prefix of the Vaadin
+   project also overrides `ARCHIVE_TASK` (as does any project whose archive is
+   not built by `:jar`), `MODULE_DIR` (path prefix of the Vaadin
    module, trailing slash), `VBF_TASK` (the asserted task path),
    `BUILD_DIRS` (every module's build dir) and `AUX_TASKS` (qualified
    sources/javadoc task paths), and sets `LIB_PROJECT`/`LIB_DIR`/`LIB_JAR`

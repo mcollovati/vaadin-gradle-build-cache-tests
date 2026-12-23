@@ -170,8 +170,8 @@ build info, but the archive task stays `UP-TO-DATE` and keeps the old mode: the
 plugin copies `flow-build-info.json` in from the archive task's `doFirst` and
 deletes it after the build, so Gradle never sees it as an input. It shows only
 when the bundle is unchanged. **`shaded-jar` fails already at M-1**, after a
-wipe, but only with the configuration cache off (with it on, `shadowJar` missed
-the old entry and M passed; why is not known): `shadowJar` is cacheable, so a `strict` build is served the archive of an
+wipe, with the configuration cache off (with it on, M can pass: the race
+described under scenario I can put the build info into `shadowJar`'s key): `shadowJar` is cacheable, so a `strict` build is served the archive of an
 `off` build `FROM-CACHE`. The flaw is older than the setting (`eagerServerLoad`
 goes stale the same way on Flow `main`, 0456fde4). M runs last, so that this
 hides no other scenario.
@@ -206,6 +206,15 @@ second build re-executes and Gradle re-stores its entry, reporting
 has changed`; *without* it, the second build is plain `UP-TO-DATE` and the
 regression is invisible. That is why the whole scenario set is run twice —
 see [Configuration cache](#configuration-cache) below.
+
+The second build must also leave the **archive task** (`jar`, `war`, `bootJar`,
+`shadowJar`, `customJar`) `UP-TO-DATE`. The exception is `shaded-jar` with the
+configuration cache on, where a rerun is only a warning. Tasks then run in
+parallel, and every `Jar` task restores `flow-build-info.json` in its `doFirst`,
+so `sourcesJar` can restore it just before Gradle fingerprints `shadowJar`. The
+file is then an input in one build and gone in the next. That is a race in the
+Flow plugin (without it, `shadowJar` is `UP-TO-DATE`), so a failure would be
+flaky.
 
 Scenario R's second build asserts the same UP-TO-DATE invariant at the
 relocated path, a general guard that a relocated consumer settles after

@@ -555,6 +555,10 @@ MODULE_DIR=""                      # path prefix (trailing /) of the Vaadin modu
 VBF_TASK=":vaadinBuildFrontend"    # task path the scenarios assert on
 BUILD_DIRS=(build)                 # build dirs wiped between scenarios
 AUX_TASKS=(sourcesJar javadocJar)  # sources/javadoc tasks built alongside
+ARCHIVE_TASK=":jar"                # path of the task that builds ARCHIVE_GLOB
+# 1 when that archive task may rerun on a repeat build in the CC pass, which
+# scenario I then reports as a warning. Only for shaded-jar; see its branch.
+ARCHIVE_CC_RACE=0
 # A plain-java sibling module whose jar lands on the Vaadin module's runtime
 # classpath. Empty for single-module projects, which skips scenarios J and L.
 LIB_PROJECT=""                     # its Gradle path (":lib")
@@ -585,6 +589,7 @@ case "$project" in
     ;;
   war)
     BUILD_TASK="build"
+    ARCHIVE_TASK=":war"
     ARCHIVE_GLOB="build/libs/war.war"
     BUNDLE_PREFIX="WEB-INF/classes/"
     SOURCES_JAR="build/libs/war-sources.jar"
@@ -592,6 +597,7 @@ case "$project" in
     ;;
   spring-boot-jar)
     BUILD_TASK="bootJar"
+    ARCHIVE_TASK=":bootJar"
     ARCHIVE_GLOB="build/libs/spring-boot-jar.jar"
     # Bundle prefix is "" (archive root), NOT "BOOT-INF/classes/". Since
     # Flow PR #25001 (25.3.0-alpha4) vaadinBuildFrontend writes to a
@@ -622,6 +628,16 @@ case "$project" in
     ;;
   shaded-jar)
     BUILD_TASK="shadowJar"
+    ARCHIVE_TASK=":shadowJar"
+    # A race in the Flow plugin, not in Shadow (without the Flow plugin the
+    # repeat build is UP-TO-DATE). Every Jar task restores
+    # flow-build-info.json in its doFirst. The configuration cache runs tasks
+    # in parallel, so sourcesJar can restore it before Gradle fingerprints
+    # shadowJar: the file is then an input in the first build and "has been
+    # removed" in the next. Measured 2026-12-23: 6 of 7 repeat builds on Flow
+    # main (0456fde4), 7 of 7 with vaadin/flow#28180 (d78e6898); plain-jar 0 of
+    # 14. It costs a rerun, and it is timing, so a red scenario would be flaky.
+    ARCHIVE_CC_RACE=1
     ARCHIVE_GLOB="build/libs/shaded-jar-all.jar"
     BUNDLE_PREFIX=""
     SOURCES_JAR="build/libs/shaded-jar-sources.jar"
@@ -629,6 +645,7 @@ case "$project" in
     ;;
   custom-jar-task)
     BUILD_TASK="customJar"
+    ARCHIVE_TASK=":customJar"
     ARCHIVE_GLOB="build/libs/custom-jar.jar"
     BUNDLE_PREFIX=""
     SOURCES_JAR="build/libs/custom-jar-task-sources.jar"
@@ -661,6 +678,7 @@ case "$project" in
     LIB_DIR="lib/"
     LIB_JAR="lib/build/libs/lib.jar"
     BUILD_TASK=":web:build"
+    ARCHIVE_TASK=":web:jar"
     ARCHIVE_GLOB="web/build/libs/web.jar"
     BUNDLE_PREFIX=""
     SOURCES_JAR="web/build/libs/web-sources.jar"
@@ -818,6 +836,24 @@ assert_archive_lacks_vaadin_staging() {
 
 assert_outcome() {
   run_assert "${script_dir}/assert-task-outcome.sh" "$@"
+}
+
+# Assert that the archive task was UP-TO-DATE in a repeat build. A warning
+# instead for a project with ARCHIVE_CC_RACE, in the CC pass only.
+assert_archive_up_to_date() {
+  local log=$1
+  if cc_on && [[ "$ARCHIVE_CC_RACE" -eq 1 ]] &&
+     ! bash "${script_dir}/assert-task-outcome.sh" "$log" "$ARCHIVE_TASK" UP-TO-DATE \
+       >/dev/null 2>&1; then
+    # Still fails when the task is missing from the log.
+    grep -qE "^> Task ${ARCHIVE_TASK}( |$)" "$log" || {
+      fail_msg "task ${ARCHIVE_TASK} did not appear in ${log}"
+      return 1
+    }
+    warn "${ARCHIVE_TASK} not UP-TO-DATE in a repeat build, exempt: race on flow-build-info.json in the Flow plugin"
+    return 0
+  fi
+  assert_outcome "$log" "$ARCHIVE_TASK" UP-TO-DATE
 }
 
 # Configuration-cache assertions. scripts/assert-cc.sh carries the Gradle 9.3
@@ -1620,6 +1656,9 @@ assert_cc_stored scenario-i-1.log
 assert_cc_no_problems scenario-i-1.log
 run_gradle scenario-i-2.log "$BUILD_TASK" "${AUX_TASKS[@]}"
 assert_outcome scenario-i-2.log "$VBF_TASK" UP-TO-DATE
+# The archive task too: it takes flow-build-info.json from outside its declared
+# inputs, so a plugin change there can make every repeat build repackage.
+assert_archive_up_to_date scenario-i-2.log
 assert_cc_reused scenario-i-2.log
 assert_archive_has_bundle "$ARCHIVE_GLOB" "$BUNDLE_PREFIX"
 assert_signature_same "$ARCHIVE_GLOB" "$BUNDLE_PREFIX"
@@ -1877,8 +1916,8 @@ scenario_end
 # flow-build-info.json in from the archive task's doFirst and deletes it after
 # the build, so Gradle never sees it as an input. It shows only when the bundle
 # itself is unchanged, as here; otherwise the archive is rebuilt anyway.
-# shaded-jar fails already at M-1, after a wipe, but only in the CC-off pass
-# (its CC pass was green, cause not known): shadowJar is cacheable, so it
+# shaded-jar fails already at M-1, after a wipe, in the CC-off pass (its CC
+# pass can be green, through the race noted at ARCHIVE_CC_RACE): shadowJar is cacheable, so it
 # restores the archive of the `off` build FROM-CACHE. M runs
 # last, and M-4 last in it, so that this hides nothing else.
 #
