@@ -226,8 +226,9 @@ Cache-hit guards (FROM-CACHE, signature unchanged):
     turns that into a warning in the CC pass: tasks run in parallel there, and
     `sourcesJar`'s `doFirst` can restore `flow-build-info.json` before Gradle
     fingerprints `shadowJar`, so the file is an input in one build and gone in
-    the next. A race in the Flow plugin, 6 of 7 repeat builds on `main`, still
-    there with vaadin/flow#28180.
+    the next. A race in the Flow plugin (vaadin/flow#28182), 6 of 7 repeat builds
+    before vaadin/flow#28180 and 7 of 7 with it. Drop the exemption once
+    #28182 is fixed.
   - **Requires the configuration cache.** Measured against Vaadin 25.2.6:
     without `--configuration-cache` the repeat build is UP-TO-DATE even on
     the broken plugin, so the CC-off pass's copy of this scenario is only a
@@ -410,13 +411,15 @@ Cache-miss guards (NOT FROM-CACHE):
   the extension via `scripts/csp-init.gradle` (FROM-CACHE: both routes, one
   key), M-4 no wipe and no setting (FROM-CACHE: scenario A's entry, mode
   `off`). In the CC pass a changed mode stores an entry, a repeated one reuses
-  it. **M-4 is red** on the PR as of 06013a91 (vaadin/flow#28178): the task restores the right build
-  info, but the archive task stays UP-TO-DATE with the old mode, because the
-  plugin copies `flow-build-info.json` in from the archive task's `doFirst` and
-  deletes it after the build, so it is no input of that task. It shows only when
-  the bundle is unchanged. `shaded-jar` is red already at M-1, after a wipe,
-  in the CC-off pass (its CC pass can be green, through the race noted under I):
-  `shadowJar` is cacheable and restores the `off` archive. Hence M runs **last**, after L.
+  it. M guards vaadin/flow#28178, fixed by vaadin/flow#28180: green on Flow
+  `main` since 36e72030, red only on a Flow with the setting but without the fix.
+  There the task restores the right build info, but the archive task stays
+  UP-TO-DATE with the old mode (M-4), because the plugin copies
+  `flow-build-info.json` in from the archive task's `doFirst` and deletes it
+  after the build. It shows only when the bundle is unchanged. `shaded-jar` was
+  red already at M-1, after a wipe, in the CC-off pass (its CC pass could be
+  green, through the race noted under I): `shadowJar` is cacheable and restored
+  the `off` archive. M runs **last**, after L, so that a failure hides nothing.
 
 ## CI workflow
 

@@ -629,7 +629,8 @@ case "$project" in
   shaded-jar)
     BUILD_TASK="shadowJar"
     ARCHIVE_TASK=":shadowJar"
-    # A race in the Flow plugin, not in Shadow (without the Flow plugin the
+    # A race in the Flow plugin (vaadin/flow#28182; set this back to 0 once it
+    # is fixed), not in Shadow (without the Flow plugin the
     # repeat build is UP-TO-DATE). Every Jar task restores
     # flow-build-info.json in its doFirst. The configuration cache runs tasks
     # in parallel, so sourcesJar can restore it before Gradle fingerprints
@@ -1910,16 +1911,17 @@ scenario_end
 # one input. M-4 goes back to the default over a `strict` build dir and must
 # get scenario A's output back, all the way into the archive.
 #
-# M-4 fails on vaadin/flow#28173 as of 06013a91 (2026-12-23): vaadin/flow#28178, a
-# defect in the plugin: the task restores the right build info, but the archive
-# task stays UP-TO-DATE and keeps the old mode. The plugin copies
-# flow-build-info.json in from the archive task's doFirst and deletes it after
-# the build, so Gradle never sees it as an input. It shows only when the bundle
-# itself is unchanged, as here; otherwise the archive is rebuilt anyway.
-# shaded-jar fails already at M-1, after a wipe, in the CC-off pass (its CC
-# pass can be green, through the race noted at ARCHIVE_CC_RACE): shadowJar is cacheable, so it
-# restores the archive of the `off` build FROM-CACHE. M runs
-# last, and M-4 last in it, so that this hides nothing else.
+# The guard for vaadin/flow#28178, fixed by vaadin/flow#28180: green on Flow main
+# since 36e72030, red only on a Flow with the setting but without the fix. There
+# the task restores the right build info, but the archive task stays UP-TO-DATE
+# and keeps the old mode (M-4). The plugin copies flow-build-info.json in from
+# the archive task's doFirst and deletes it after the build, so Gradle did not
+# see it as an input. It shows only when the bundle itself is unchanged, as
+# here; otherwise the archive is rebuilt anyway. shaded-jar failed already at
+# M-1, after a wipe, in the CC-off pass (its CC pass could be green, through the
+# race noted at ARCHIVE_CC_RACE): shadowJar is cacheable, so it restored the
+# archive of the `off` build FROM-CACHE. M runs last, and M-4 last in it, so
+# that a failure hides nothing else.
 #
 # In the CC pass a changed mode must store a new entry (the property is an
 # input of the configuration) and a repeated one must reuse it.
@@ -2228,8 +2230,8 @@ run_scenario_j
 # check, run on a plugin that still has the defect.
 run_scenario_l
 
-# Scenario M runs last: M-4 is red on every plugin with the setting so far (see
-# run_scenario_m).
+# Scenario M runs last: on a Flow with the setting but without
+# vaadin/flow#28180 it is red (see run_scenario_m).
 run_scenario_m
 }
 

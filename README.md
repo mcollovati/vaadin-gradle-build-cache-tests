@@ -164,17 +164,18 @@ property (M-1, M-2) and in the `vaadin` extension through
 back to the default without wiping `build/`. M is skipped on a Flow without the
 setting, found by probing the flow-server jar.
 
-**M-4 fails** on vaadin/flow#28173 as of `06013a91`
-([vaadin/flow#28178](https://github.com/vaadin/flow/issues/28178)). The task restores the right
-build info, but the archive task stays `UP-TO-DATE` and keeps the old mode: the
-plugin copies `flow-build-info.json` in from the archive task's `doFirst` and
-deletes it after the build, so Gradle never sees it as an input. It shows only
-when the bundle is unchanged. **`shaded-jar` fails already at M-1**, after a
-wipe, with the configuration cache off (with it on, M can pass: the race
-described under scenario I can put the build info into `shadowJar`'s key): `shadowJar` is cacheable, so a `strict` build is served the archive of an
-`off` build `FROM-CACHE`. The flaw is older than the setting (`eagerServerLoad`
-goes stale the same way on Flow `main`, 0456fde4). M runs last, so that this
-hides no other scenario.
+M is the guard for [vaadin/flow#28178](https://github.com/vaadin/flow/issues/28178),
+fixed by [vaadin/flow#28180](https://github.com/vaadin/flow/pull/28180): green on
+Flow `main` since `36e72030`, red only on a Flow that has the setting without the
+fix. There the task restores the right build info, but the archive task stays
+`UP-TO-DATE` and keeps the old mode (M-4): the plugin copies
+`flow-build-info.json` in from the archive task's `doFirst` and deletes it after
+the build, so Gradle did not see it as an input. It shows only when the bundle is
+unchanged. `shaded-jar` failed already at M-1, after a wipe, with the
+configuration cache off (with it on, M could pass, through the race described
+under scenario I): `shadowJar` is cacheable, so a `strict` build was served the
+archive of an `off` build `FROM-CACHE`. M runs last, so that a failure hides no
+other scenario.
 
 The setting also changes scenario **J**. With `off`, Flow keeps an existing
 `prod.bundle` that lacks JavaScript the server can send as a string, such as J's
@@ -213,8 +214,9 @@ configuration cache on, where a rerun is only a warning. Tasks then run in
 parallel, and every `Jar` task restores `flow-build-info.json` in its `doFirst`,
 so `sourcesJar` can restore it just before Gradle fingerprints `shadowJar`. The
 file is then an input in one build and gone in the next. That is a race in the
-Flow plugin (without it, `shadowJar` is `UP-TO-DATE`), so a failure would be
-flaky.
+Flow plugin (without it, `shadowJar` is `UP-TO-DATE`),
+[vaadin/flow#28182](https://github.com/vaadin/flow/issues/28182), so a failure
+would be flaky.
 
 Scenario R's second build asserts the same UP-TO-DATE invariant at the
 relocated path, a general guard that a relocated consumer settles after
