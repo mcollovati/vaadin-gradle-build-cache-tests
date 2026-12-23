@@ -18,7 +18,7 @@ real assertions live in `scripts/`.
 ## Architecture in one paragraph
 
 `scripts/run-project.sh` drives one subproject through the same
-fixed scenario set (A–I and K, plus relocatability scenario R in cold mode;
+fixed scenario set (A–I, K and M, plus relocatability scenario R in cold mode;
 single FROM-CACHE assertion in warm mode). Cold mode runs that set once
 per **configuration-cache pass** (`--cc=off|on|both`, default both): the
 configuration cache is an execution mode that changes *when* task inputs
@@ -221,6 +221,14 @@ Cache-hit guards (FROM-CACHE, signature unchanged):
   two builds of an unchanged tree — vaadin/flow#25387; FROM-CACHE means
   Gradle discarded and restored outputs it should have recognised as
   current (how the bug reads once the second key is in the cache).
+  - The archive task (`ARCHIVE_TASK`) must be UP-TO-DATE in the second build
+    too (`assert_archive_up_to_date`). `ARCHIVE_CC_RACE=1` (only `shaded-jar`)
+    turns that into a warning in the CC pass: tasks run in parallel there, and
+    `sourcesJar`'s `doFirst` can restore `flow-build-info.json` before Gradle
+    fingerprints `shadowJar`, so the file is an input in one build and gone in
+    the next. A race in the Flow plugin (vaadin/flow#28182), 6 of 7 repeat builds
+    before vaadin/flow#28180 and 7 of 7 with it. Drop the exemption once
+    #28182 is fixed.
   - **Requires the configuration cache.** Measured against Vaadin 25.2.6:
     without `--configuration-cache` the repeat build is UP-TO-DATE even on
     the broken plugin, so the CC-off pass's copy of this scenario is only a
@@ -347,16 +355,27 @@ Cache-miss guards (NOT FROM-CACHE):
   that `lib.jar` kept its size, otherwise the step tests nothing. Each step
   compares the `stats.json` signature with the previous step's (it hashes
   `generated/vaadin-js-definitions.js`) and greps the built chunks for its
-  marker. The guarded defect: the plugin's `dependencyJarFingerprint` is
+  marker. The guarded defect: the plugin's `dependencyJarFingerprint` was
   `name:size` per jar, and since 25.4 a jar's bytecode alone can change the
-  bundle. Red on every plugin so far, so it runs after K in both passes:
-  the other way round it would hide K on every version, while K hides J
-  only where both are red.
+  bundle. Fixed by vaadin/flow#27449 (`main`; 25.4 through #27466), which
+  tracks the jars of sibling projects by content; red on a plugin without it.
+  It runs after K in both passes: the other way round it would hide K on every
+  such plugin, while K hides J only where both are red.
   - **`JsInvokers`**: the interface extends it when the flow-server jar has
     it (`flow_has_class`). Since vaadin/flow#27152 a definition extending
     neither `JsInvokers` nor `JsSnippets` is left out of the bundle with only
     a warning, so J-1 would fail on its marker; 25.4.0-alpha5 predates the
     split and takes a bare interface.
+  - **Mode**: J-1 to J-3 pass `-Pvaadin.contentSecurityPolicy=strict`. With
+    `off`, the default since vaadin/flow#28173, Flow keeps a `prod.bundle` that
+    lacks JavaScript the server can send as a string, so J-3 (no wipe) would
+    rightly not change the bundle. An older Flow ignores the property.
+  - **J-4, J-5**: only on a Flow with that setting
+    (`flow_has_csp_build_setting`). J-4 edits the marker and builds for `off`
+    without wiping; whether the bundle changes is Flow's choice, so only a
+    warning says that it did. J-5 builds the same sources for `strict`:
+    NOT_FROM_CACHE and the new marker in the chunks, so a bundle that `off`
+    accepted cannot reach a `strict` build.
   - **Call site**: with `JsInvokers` available, J-1 also adds
     `getElement().executeJs(ScenarioJScript.class).mark()` to `HelloView`.
     Since vaadin/flow#27077 (25.4.0-beta2) an optimized production build
@@ -380,9 +399,28 @@ Cache-miss guards (NOT FROM-CACHE):
   Flow's business). Multi-module only: Flow reads `META-INF/frontend` only
   from jars, so in a single-module app's own resources the build fails
   ("Failed to find … in included JARs", measured on 25.4-SNAPSHOT). No
-  version gate. Runs **last**, after J: on 25.4+ J reports the defect first
+  version gate. Runs after J: on 25.4+ J reports the defect first
   (and J-1's fallback check still runs), on an older Flow J is skipped and L
   reports it.
+- **M**: the `contentSecurityPolicy` build setting (vaadin/flow#28173), on
+  every project; skipped on a Flow without it (`flow_has_csp_build_setting`
+  probes the flow-server jar, not the archive: a plugin that stops writing the
+  mode must fail M, not skip it). The mode goes into the archive's
+  `flow-build-info.json`, which `stats.json` does not cover, so
+  `assert_build_info_mode` checks it. M-1 `strict` by property
+  (NOT_FROM_CACHE), M-2 wipe and repeat (FROM-CACHE), M-3 wipe and `strict` in
+  the extension via `scripts/csp-init.gradle` (FROM-CACHE: both routes, one
+  key), M-4 no wipe and no setting (FROM-CACHE: scenario A's entry, mode
+  `off`). In the CC pass a changed mode stores an entry, a repeated one reuses
+  it. M guards vaadin/flow#28178, fixed by vaadin/flow#28180: green on Flow
+  `main` since 36e72030, red only on a Flow with the setting but without the fix.
+  There the task restores the right build info, but the archive task stays
+  UP-TO-DATE with the old mode (M-4), because the plugin copies
+  `flow-build-info.json` in from the archive task's `doFirst` and deletes it
+  after the build. It shows only when the bundle is unchanged. `shaded-jar` was
+  red already at M-1, after a wipe, in the CC-off pass (its CC pass could be
+  green, through the race noted under I): `shadowJar` is cacheable and restored
+  the `off` archive. M runs **last**, after L, so that a failure hides nothing.
 
 ## CI workflow
 
@@ -468,7 +506,8 @@ what we think.
    generic tree copy) need no per-project setup.
 2. Add a `case` branch in `scripts/run-project.sh` setting
    `BUILD_TASK`, `ARCHIVE_GLOB`, and `BUNDLE_PREFIX`. A multi-module
-   project also overrides `MODULE_DIR` (path prefix of the Vaadin
+   project also overrides `ARCHIVE_TASK` (as does any project whose archive is
+   not built by `:jar`), `MODULE_DIR` (path prefix of the Vaadin
    module, trailing slash), `VBF_TASK` (the asserted task path),
    `BUILD_DIRS` (every module's build dir) and `AUX_TASKS` (qualified
    sources/javadoc task paths), and sets `LIB_PROJECT`/`LIB_DIR`/`LIB_JAR`

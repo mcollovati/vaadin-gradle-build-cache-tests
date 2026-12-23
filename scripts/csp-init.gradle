@@ -1,0 +1,20 @@
+// Init script used only by scenario M, step M-3. It sets the
+// contentSecurityPolicy build setting (vaadin/flow#28173) in the `vaadin`
+// extension, as a project's own `vaadin { }` block would, without editing any
+// project's build.gradle. The other steps set the same mode with the
+// -Pvaadin.contentSecurityPolicy property; M-3 checks that both routes give
+// the same cache key.
+//
+// The mode is supplied via the -PcspExtensionMode project property (set by
+// scripts/run-project.sh). Both plugin ids are covered: com.vaadin.flow in
+// source mode, com.vaadin in published mode.
+allprojects {
+    def mode = providers.gradleProperty('cspExtensionMode').getOrNull()
+    if (mode) {
+        ['com.vaadin.flow', 'com.vaadin'].each { id ->
+            plugins.withId(id) {
+                extensions.getByName('vaadin').contentSecurityPolicy = mode
+            }
+        }
+    }
+}
