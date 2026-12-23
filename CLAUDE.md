@@ -355,11 +355,12 @@ Cache-miss guards (NOT FROM-CACHE):
   that `lib.jar` kept its size, otherwise the step tests nothing. Each step
   compares the `stats.json` signature with the previous step's (it hashes
   `generated/vaadin-js-definitions.js`) and greps the built chunks for its
-  marker. The guarded defect: the plugin's `dependencyJarFingerprint` is
+  marker. The guarded defect: the plugin's `dependencyJarFingerprint` was
   `name:size` per jar, and since 25.4 a jar's bytecode alone can change the
-  bundle. Red on every plugin so far, so it runs after K in both passes:
-  the other way round it would hide K on every version, while K hides J
-  only where both are red.
+  bundle. Fixed by vaadin/flow#27449 (`main`; 25.4 through #27466), which
+  tracks the jars of sibling projects by content; red on a plugin without it.
+  It runs after K in both passes: the other way round it would hide K on every
+  such plugin, while K hides J only where both are red.
   - **`JsInvokers`**: the interface extends it when the flow-server jar has
     it (`flow_has_class`). Since vaadin/flow#27152 a definition extending
     neither `JsInvokers` nor `JsSnippets` is left out of the bundle with only

@@ -1299,7 +1299,8 @@ assert_lib_jar_size_kept() {
 #     (FROM-CACHE) — step J-2;
 #   * locally, the task stays UP-TO-DATE on the old bundle — step J-3.
 # Either way the app ships the old JavaScript. Reproduced end to end on
-# Flow 25.4.0-alpha5 (2026-11-05). Scenario D does not catch it: there the
+# Flow 25.4.0-alpha5 (2026-11-05); fixed by vaadin/flow#27449 (main, and 25.4
+# through #27466), which tracks sibling jars by content. Scenario D does not catch it: there the
 # bytecode is in the project's own classes, which are content-hashed, and
 # the bundle does not change.
 #
@@ -2217,11 +2218,11 @@ fi
 run_scenario_k
 
 # Scenario J runs after K in both passes: it is red on every Flow plugin that
-# fingerprints dependency jars by name and size (all of them, when it was
-# added), and a red scenario must not hide the ones after it. It goes after
-# K rather than before: J first would hide K on every version, while K first
-# hides J only on a Flow without vaadin/flow#26864, where J-3's one-set-of-
-# chunks check would fail too.
+# fingerprints sibling jars by name and size, i.e. without vaadin/flow#27449
+# (on main and 25.4), and a red scenario must not hide the ones after it. It
+# goes after K rather than before: J first would hide K on all of those, while K
+# first hides J only on a Flow without vaadin/flow#26864, where J-3's
+# one-set-of-chunks check would fail too.
 run_scenario_j
 
 # Scenario L runs after J. They are red for the same cause, so whichever runs

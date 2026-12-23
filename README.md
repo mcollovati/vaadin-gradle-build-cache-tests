@@ -136,10 +136,11 @@ flow-server jar, since it reached 25.4 as a cherry-pick), the interface
 carries it and every step also checks that
 `META-INF/VAADIN/config/js-string-fallbacks.json` in the archive names it;
 that file is outside `stats.json`, so the signature cannot see it. J runs
-after K in both passes, because it is red on every plugin that fingerprints
-jars by size, and a red scenario aborts the pass. Before K it would hide K on
-every version; after it, K hides J only on a Flow without the chunk fix, where
-J is red anyway.
+after K in both passes, because it is red on every plugin without
+[vaadin/flow#27449](https://github.com/vaadin/flow/pull/27449) (on `main` and
+25.4), which fingerprints sibling jars by size only, and a red scenario aborts
+the pass. Before K it would hide K on all of those; after it, K hides J only on
+a Flow without the chunk fix, where J is red anyway.
 
 Scenario **L** is J for a frontend file instead of a class: `scenario-l.js` in
 `:lib`'s `src/main/resources/META-INF/frontend`, loaded by an `@JsModule` on
