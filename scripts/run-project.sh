@@ -93,6 +93,9 @@
 #   F) Add @JsModule:       project frontend module (bundle changes)
 #   G) Edit index.html:     frontend template input (bundle changes)
 #   H) Add-on dependency:   jar-carried frontend module (bundle changes)
+#   M) contentSecurityPolicy build setting: each mode has its own cache entry,
+#      and the archive's flow-build-info.json names the mode it was built for
+#      (Flow versions with the setting only, vaadin/flow#28173)
 #
 # The configuration cache is a *mode*, not a separate feature: it changes WHEN
 # a task's inputs are computed, and so what ends up in its build-cache key.
@@ -1002,6 +1005,22 @@ assert_bundle_chunks_lack() {
   printf '%sOK  %s no built chunk contains %s\n' "$C_GREEN$C_BOLD" "$C_RESET" "$1"
 }
 
+# Assert the Content Security Policy mode recorded in the archive's
+# flow-build-info.json, which is what the application runs with in production.
+# stats.json does not record it, so the bundle signature cannot see it.
+assert_build_info_mode() {
+  local expected=$1 actual
+  actual=$(unzip -p "$ARCHIVE_GLOB" "${BUNDLE_PREFIX}META-INF/VAADIN/config/flow-build-info.json" \
+    2>/dev/null | tr -d ' \t\n\r' \
+    | sed -nE 's/.*"contentSecurityPolicy":"([^"]*)".*/\1/p' || true)
+  if [[ "$actual" != "$expected" ]]; then
+    fail_msg "flow-build-info.json in ${ARCHIVE_GLOB} has contentSecurityPolicy '${actual:-<absent>}', expected '${expected}'"
+    return 1
+  fi
+  printf '%sOK  %s flow-build-info.json has contentSecurityPolicy %s\n' \
+    "$C_GREEN$C_BOLD" "$C_RESET" "$actual"
+}
+
 # Build the demo-addon fixture jar used by scenario H. Idempotent and
 # incremental, so re-running per project is cheap. Uses the same Flow
 # version as the project under test so it resolves in both modes.
@@ -1110,7 +1129,9 @@ fi
 #   J  JS in a sibling jar   same-length @JsExpression edit in :lib, so
 #                            lib.jar keeps its size (bundle changes);
 #                            multi-module projects on Flow 25.4+ only;
-#                            runs after K
+#                            runs after K. Where Flow has the
+#                            contentSecurityPolicy setting, also: a bundle
+#                            that `off` kept must not reach a `strict` build
 #   K  rebuild, no clean     frontend change over an earlier build: one set
 #                            of chunks in the archive and prod.bundle, then
 #                            FROM-CACHE after a wipe; runs just before J
@@ -1118,7 +1139,11 @@ fi
 #   L  frontend file in a    same-length edit of a META-INF/frontend file
 #      sibling jar           in :lib, so lib.jar keeps its size (bundle
 #                            changes); multi-module projects only; runs
-#                            last, after J
+#                            after J
+#   M  build setting         contentSecurityPolicy: a changed mode misses, a
+#                            repeated one hits, and the archive's build info
+#                            names it; Flow with vaadin/flow#28173 only;
+#                            runs last, after L
 #
 # Every scenario also asserts the produced bundle content: hits keep the
 # baseline stats.json signature; frontend-changing misses (F/G/H) change
@@ -1156,7 +1181,30 @@ flow_has_js_definitions() {
 # message, when there is no jar: a silent "no" would make the gated check
 # vanish.
 flow_has_class() {
-  local class=$1 jar="" candidates=()
+  local class=$1
+  find_flow_server_jar || return 2
+  # unzip with a member name exits 0 when it is there and 11 when it is not.
+  # Not `unzip -Z1 | grep -q`: grep -q exits on the first match, unzip then
+  # dies of SIGPIPE, and under pipefail a present class reads as absent.
+  unzip -l "$FLOW_SERVER_JAR" "$class" >/dev/null 2>&1
+}
+
+# Whether the Flow under test has the contentSecurityPolicy build setting
+# (vaadin/flow#28173), which scenario M and steps J-4/J-5 need. Probes a method
+# that change added, not the produced archive: a plugin that stopped writing
+# the mode must fail those checks, not skip them. Returns 2 like flow_has_class.
+flow_has_csp_build_setting() {
+  local hits
+  find_flow_server_jar || return 2
+  hits=$(unzip -p "$FLOW_SERVER_JAR" com/vaadin/flow/server/BuildTimeProperties.class \
+    2>/dev/null | grep -acF getContentSecurityPolicyMode || true)
+  [[ "${hits:-0}" -gt 0 ]]
+}
+
+# Set $FLOW_SERVER_JAR for the two probes above; 2 when there is no jar.
+FLOW_SERVER_JAR=""
+find_flow_server_jar() {
+  local jar="" candidates=()
   local m2="${HOME}/.m2/repository/com/vaadin/flow-server/${flow_version}/flow-server-${flow_version}.jar"
   local g_cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/com.vaadin/flow-server/${flow_version}"
   if [[ "$PLATFORM_MODE" -eq 0 && -f "$m2" ]]; then
@@ -1172,10 +1220,7 @@ flow_has_class() {
     fail_msg "could not find the flow-server ${flow_version} jar (looked in ${m2} and ${g_cache})"
     return 2
   fi
-  # unzip with a member name exits 0 when it is there and 11 when it is not.
-  # Not `unzip -Z1 | grep -q`: grep -q exits on the first match, unzip then
-  # dies of SIGPIPE, and under pipefail a present class reads as absent.
-  unzip -l "$jar" "$class" >/dev/null 2>&1
+  FLOW_SERVER_JAR=$jar
 }
 
 # Size of a file in bytes, portable across GNU and BSD.
@@ -1248,6 +1293,13 @@ case $j_probe in
   0) j_fallback=1 ;;
   2) return 1 ;;
 esac
+j_csp=0
+j_probe=0
+flow_has_csp_build_setting || j_probe=$?
+case $j_probe in
+  0) j_csp=1 ;;
+  2) return 1 ;;
+esac
 # Since vaadin/flow#27152 (during 25.4) a definition must extend JsInvokers or
 # JsSnippets, or the build leaves its JavaScript out of the bundle with a
 # warning. Earlier 25.4 pre-releases (25.4.0-alpha5) have no JsInvokers and
@@ -1295,8 +1347,13 @@ if [[ -n "$j_extends" ]]; then
     return 1
   fi
 fi
-j_args=(--init-script "${script_dir}/lib-fixture-init.gradle"
+# J-1 to J-3 build for the strict mode. With `off`, the default since
+# vaadin/flow#28173, Flow keeps an existing prod.bundle that lacks JavaScript
+# the server can send as a string, such as this fixture's, so J-3 would
+# rightly not change the bundle. An older Flow ignores the property.
+j_base_args=(--init-script "${script_dir}/lib-fixture-init.gradle"
   "-PlibFixtureProject=${LIB_PROJECT}")
+j_args=("${j_base_args[@]}" -Pvaadin.contentSecurityPolicy=strict)
 
 # J-1: the first build with the fixture. A new class in lib.jar moves the
 # key by any measure; the marker in the chunks is the precondition that Flow
@@ -1339,6 +1396,36 @@ assert_archive_has_bundle "$ARCHIVE_GLOB" "$BUNDLE_PREFIX"
 assert_signature_differs "$ARCHIVE_GLOB" "$BUNDLE_PREFIX"
 assert_bundle_chunks_contain "scenario-j-marker-3"
 assert_j_fallbacks
+
+# J-4 and J-5: a bundle that `off` accepted must not reach a `strict` build,
+# where a call whose JavaScript the bundle lacks throws.
+if [[ $j_csp -eq 1 ]]; then
+  # J-4: edit the marker and build for `off`, keeping build/ and
+  # src/main/bundles. The task runs, but Flow may keep J-3's bundle. That is
+  # Flow's choice, so it is not asserted; it is what gives J-5 its premise.
+  sed -i 's/scenario-j-marker-3/scenario-j-marker-4/' "$j_src"
+  run_gradle scenario-j-4.log "$BUILD_TASK" "${AUX_TASKS[@]}" "${j_base_args[@]}" \
+    -Pvaadin.contentSecurityPolicy=off
+  assert_lib_jar_size_kept J-4 "$j_size"
+  assert_outcome scenario-j-4.log "$VBF_TASK" NOT_FROM_CACHE
+  assert_cc_no_problems scenario-j-4.log
+  assert_archive_has_bundle "$ARCHIVE_GLOB" "$BUNDLE_PREFIX"
+  # The mode in the archive is not checked: M-4 covers it, and a kept bundle
+  # trips the same defect here.
+  if [[ "$(bundle_chunks_with scenario-j-marker-4)" -ne 0 ]]; then
+    warn "J-4 rebuilt the bundle although the mode is off, so J-5 only tests the cache key"
+  fi
+
+  # J-5: the same sources for `strict`. Only the mode differs from J-4.
+  run_gradle scenario-j-5.log "$BUILD_TASK" "${AUX_TASKS[@]}" "${j_args[@]}"
+  assert_outcome scenario-j-5.log "$VBF_TASK" NOT_FROM_CACHE
+  assert_cc_no_problems scenario-j-5.log
+  assert_archive_has_bundle "$ARCHIVE_GLOB" "$BUNDLE_PREFIX"
+  assert_build_info_mode strict
+  assert_bundle_chunks_contain "scenario-j-marker-4"
+  assert_bundle_chunks_lack "scenario-j-marker-3"
+  assert_j_fallbacks
+fi
 BASELINE_SIG=$j_saved_baseline
 scenario_end
 }
@@ -1767,6 +1854,80 @@ BASELINE_SIG=$k_saved_baseline
 scenario_end
 }
 
+# Scenario M: the contentSecurityPolicy build setting (vaadin/flow#28173).
+#
+# The mode (off, warn, strict) ends up in the archive's flow-build-info.json,
+# and the application runs with it in production. So it must be part of the
+# cache key: without it, a build for `strict` could be served the archive of a
+# build for `off`. The bundle can be the same for both, and stats.json does not
+# record the mode, so only the build info tells such archives apart.
+#
+#   M-1  wipe, build with -Pvaadin.contentSecurityPolicy=strict  NOT_FROM_CACHE
+#   M-2  wipe, the same build                                    FROM-CACHE
+#   M-3  wipe, strict set in the vaadin extension                FROM-CACHE
+#   M-4  no wipe, without the setting                            FROM-CACHE
+#
+# M-3 must hit M-1's entry: the property and the extension are two ways to set
+# one input. M-4 goes back to the default over a `strict` build dir and must
+# get scenario A's output back, all the way into the archive.
+#
+# M-4 fails on vaadin/flow#28173 as of 06013a91 (2026-12-23): vaadin/flow#28178, a
+# defect in the plugin: the task restores the right build info, but the archive
+# task stays UP-TO-DATE and keeps the old mode. The plugin copies
+# flow-build-info.json in from the archive task's doFirst and deletes it after
+# the build, so Gradle never sees it as an input. It shows only when the bundle
+# itself is unchanged, as here; otherwise the archive is rebuilt anyway.
+# shaded-jar fails already at M-1, after a wipe, but only in the CC-off pass
+# (its CC pass was green, cause not known): shadowJar is cacheable, so it
+# restores the archive of the `off` build FROM-CACHE. M runs
+# last, and M-4 last in it, so that this hides nothing else.
+#
+# In the CC pass a changed mode must store a new entry (the property is an
+# input of the configuration) and a repeated one must reuse it.
+run_scenario_m() {
+m_probe=0
+flow_has_csp_build_setting || m_probe=$?
+case $m_probe in
+  1) section "${project}: Scenario M skipped (Flow ${flow_version} has no contentSecurityPolicy build setting)"
+     return 0 ;;
+  2) return 1 ;;
+esac
+scenario_begin "${project}: Scenario M (contentSecurityPolicy build setting)"
+run_gradle scenario-m-1.log "$BUILD_TASK" "${AUX_TASKS[@]}" -Pvaadin.contentSecurityPolicy=strict
+assert_outcome scenario-m-1.log "$VBF_TASK" NOT_FROM_CACHE
+assert_cc_stored scenario-m-1.log
+assert_m_archive scenario-m-1.log strict
+
+rm -rf "${BUILD_DIRS[@]}" "${MODULE_DIR}src/main/bundles"
+run_gradle scenario-m-2.log "$BUILD_TASK" "${AUX_TASKS[@]}" -Pvaadin.contentSecurityPolicy=strict
+assert_outcome scenario-m-2.log "$VBF_TASK" FROM-CACHE
+assert_cc_reused scenario-m-2.log
+assert_m_archive scenario-m-2.log strict
+
+rm -rf "${BUILD_DIRS[@]}" "${MODULE_DIR}src/main/bundles"
+run_gradle scenario-m-3.log "$BUILD_TASK" "${AUX_TASKS[@]}" \
+  --init-script "${script_dir}/csp-init.gradle" -PcspExtensionMode=strict
+assert_outcome scenario-m-3.log "$VBF_TASK" FROM-CACHE
+assert_cc_stored scenario-m-3.log
+assert_m_archive scenario-m-3.log strict
+
+run_gradle scenario-m-4.log "$BUILD_TASK" "${AUX_TASKS[@]}"
+assert_outcome scenario-m-4.log "$VBF_TASK" FROM-CACHE
+assert_cc_stored scenario-m-4.log
+assert_signature_same "$ARCHIVE_GLOB" "$BUNDLE_PREFIX"
+assert_m_archive scenario-m-4.log off
+scenario_end
+}
+
+# The checks every step of M shares: <log> <expected mode>.
+assert_m_archive() {
+  assert_cc_no_problems "$1"
+  assert_archive_has_bundle "$ARCHIVE_GLOB" "$BUNDLE_PREFIX"
+  assert_build_info_mode "$2"
+  assert_archive_lacks_vaadin_staging "$SOURCES_JAR"
+  assert_archive_lacks_vaadin_staging "$JAVADOC_JAR"
+}
+
 # Scenario H lives in a function because the two passes run it at different
 # points: in its natural place for the CC-off pass, but LAST in the CC pass.
 #
@@ -2014,7 +2175,7 @@ fi
 # without vaadin/flow#26864 (see run_scenario_k).
 run_scenario_k
 
-# Scenario J runs last in both passes: it is red on every Flow plugin that
+# Scenario J runs after K in both passes: it is red on every Flow plugin that
 # fingerprints dependency jars by name and size (all of them, when it was
 # added), and a red scenario must not hide the ones after it. It goes after
 # K rather than before: J first would hide K on every version, while K first
@@ -2027,6 +2188,10 @@ run_scenario_j
 # skipped, L. J first also lets J-1, including its js-string-fallbacks.json
 # check, run on a plugin that still has the defect.
 run_scenario_l
+
+# Scenario M runs last: M-4 is red on every plugin with the setting so far (see
+# run_scenario_m).
+run_scenario_m
 }
 
 #---------------------------------------------------------------------

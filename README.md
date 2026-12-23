@@ -82,6 +82,7 @@ Cache-**miss** guards (must **not** come `FROM-CACHE`):
 | J | Add a `@JsDefinition` to `:lib`, then make same-length edits to its `@JsExpression`, so `lib.jar` keeps its size: once after wiping `build/` (shared-cache restore), once without (local rebuild) | since Flow 25.4 a dependency jar's bytecode alone can change the bundle, so the jar's content must be in the key, not just its name and size |
 | K | Build with a project frontend module, change it, build again **without a clean**; then wipe `build/` and build | the change must reach the bundle with only one set of chunks in the archive and in `prod.bundle`; the wipe-and-build must restore it `FROM-CACHE` |
 | L | Add a frontend file to `:lib`'s `META-INF/frontend` and an `@JsModule` for it, then make same-length edits to the file, as in J | a dependency jar's frontend file is a frontend input, so the jar's content must be in the key, not just its name and size |
+| M | Build with `contentSecurityPolicy` set to `strict`, wipe and repeat, wipe and set `strict` in the `vaadin { }` block, then go back to the default **without a clean** | the mode is written to the archive's `flow-build-info.json`, so each mode needs its own cache entry; the repeats must come `FROM-CACHE` with the right mode |
 
 Scenario **K** is the one built to run Vite twice in the same tree: every
 other scenario starts from a wiped build dir and a deleted `src/main/bundles`,
@@ -98,7 +99,7 @@ K runs on every Flow version, so it **fails** on a version without the fix:
 25.4.0-alpha5 and earlier, and 25.3.7 and earlier (25.3.8 is the first 25.3
 release that can have the fix; the `25.3` branch build has it). That is on
 purpose: old chunks in an archive are a defect, whatever version ships them.
-K runs late in both passes, after every other scenario but J and L, so that on those
+K runs late in both passes, after every other scenario but J, L and M, so that on those
 versions it fails after they have reported (J and L are red there as well). Measured
 on 25.4.0-alpha5, K fails with two sets of chunks in the archive.
 
@@ -109,7 +110,7 @@ version check (J-3 and L-3 also rebuild without a clean, but they run after K, w
 fails first on a version without the fix), and it would catch a cache restore
 that mixes old and new outputs.
 
-Scenarios D–H and J–L are the negative/positive-invalidation guards; E, B, C, I
+Scenarios D–H and J–M are the negative/positive-invalidation guards; E, B, C, I
 and R guard against an over-eager key that rebuilds (or fails to
 relocate) when nothing bundle-relevant changed. The add-on jar for H is the
 buildable fixture in `fixtures/demo-addon/`, injected via
@@ -147,8 +148,41 @@ needs no recent Flow (reproduced on 25.4-SNAPSHOT) and runs only where there
 is a sibling module: Flow reads `META-INF/frontend` only from jars, so in a
 single-module app the build fails with "Failed to find … in included JARs".
 It checks the chunks for the new marker and against the old one. L runs
-**last**, after J: both are red for the same cause, J reports it on 25.4+
+after J: both are red for the same cause, J reports it on 25.4+
 (after J-1's fallback check has run), and L reports it on an older Flow.
+
+Scenario **M** guards the `contentSecurityPolicy` build setting (`off`, `warn`,
+`strict`, default `off`) that
+[vaadin/flow#28173](https://github.com/vaadin/flow/pull/28173) adds. The
+production build writes the mode to `flow-build-info.json` and the application
+runs with it, so a `strict` build served the archive of an `off` build would
+run without the policy. `stats.json` does not record the mode, so the bundle
+signature cannot see that; `assert_build_info_mode` reads the build info in the
+archive instead. M sets the mode with the `vaadin.contentSecurityPolicy`
+property (M-1, M-2) and in the `vaadin` extension through
+`scripts/csp-init.gradle` (M-3): both must give the same cache key. M-4 goes
+back to the default without wiping `build/`. M is skipped on a Flow without the
+setting, found by probing the flow-server jar.
+
+**M-4 fails** on vaadin/flow#28173 as of `06013a91`
+([vaadin/flow#28178](https://github.com/vaadin/flow/issues/28178)). The task restores the right
+build info, but the archive task stays `UP-TO-DATE` and keeps the old mode: the
+plugin copies `flow-build-info.json` in from the archive task's `doFirst` and
+deletes it after the build, so Gradle never sees it as an input. It shows only
+when the bundle is unchanged. **`shaded-jar` fails already at M-1**, after a
+wipe, but only with the configuration cache off (with it on, `shadowJar` missed
+the old entry and M passed; why is not known): `shadowJar` is cacheable, so a `strict` build is served the archive of an
+`off` build `FROM-CACHE`. The flaw is older than the setting (`eagerServerLoad`
+goes stale the same way on Flow `main`, 0456fde4). M runs last, so that this
+hides no other scenario.
+
+The setting also changes scenario **J**. With `off`, Flow keeps an existing
+`prod.bundle` that lacks JavaScript the server can send as a string, such as J's
+fixture, so J-3 would rightly leave the bundle unchanged. J-1 to J-3 therefore
+build for `strict`; an older Flow ignores the property. Where Flow has the
+setting, two steps follow: J-4 edits the marker and builds for `off`, which may
+keep the old bundle, and J-5 builds the same sources for `strict`, which must
+put the new marker in the bundle.
 
 Two further scenarios, **S** and **CC-FRESH**, run only under the
 configuration cache, where what they guard is visible at all — see
@@ -667,6 +701,8 @@ the workflow is not exercising what we think it is.
 │   ├── report-summary.sh              # run reports -> CI summary table
 │                                      #   / ::error annotations
 │   ├── addon-init.gradle              # scenario H: inject the add-on jar
+│   ├── csp-init.gradle                # scenario M: set contentSecurityPolicy
+│   │                                  #   in the vaadin extension
 │   ├── file-dep-init.gradle           # scenario S: inject a files(...) dep
 │   └── lib-fixture-init.gradle        # scenarios J, L: Flow + stored jar
 │                                      #   entries for :lib

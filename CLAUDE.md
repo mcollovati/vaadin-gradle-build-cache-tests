@@ -18,7 +18,7 @@ real assertions live in `scripts/`.
 ## Architecture in one paragraph
 
 `scripts/run-project.sh` drives one subproject through the same
-fixed scenario set (A–I and K, plus relocatability scenario R in cold mode;
+fixed scenario set (A–I, K and M, plus relocatability scenario R in cold mode;
 single FROM-CACHE assertion in warm mode). Cold mode runs that set once
 per **configuration-cache pass** (`--cc=off|on|both`, default both): the
 configuration cache is an execution mode that changes *when* task inputs
@@ -357,6 +357,16 @@ Cache-miss guards (NOT FROM-CACHE):
     neither `JsInvokers` nor `JsSnippets` is left out of the bundle with only
     a warning, so J-1 would fail on its marker; 25.4.0-alpha5 predates the
     split and takes a bare interface.
+  - **Mode**: J-1 to J-3 pass `-Pvaadin.contentSecurityPolicy=strict`. With
+    `off`, the default since vaadin/flow#28173, Flow keeps a `prod.bundle` that
+    lacks JavaScript the server can send as a string, so J-3 (no wipe) would
+    rightly not change the bundle. An older Flow ignores the property.
+  - **J-4, J-5**: only on a Flow with that setting
+    (`flow_has_csp_build_setting`). J-4 edits the marker and builds for `off`
+    without wiping; whether the bundle changes is Flow's choice, so only a
+    warning says that it did. J-5 builds the same sources for `strict`:
+    NOT_FROM_CACHE and the new marker in the chunks, so a bundle that `off`
+    accepted cannot reach a `strict` build.
   - **Call site**: with `JsInvokers` available, J-1 also adds
     `getElement().executeJs(ScenarioJScript.class).mark()` to `HelloView`.
     Since vaadin/flow#27077 (25.4.0-beta2) an optimized production build
@@ -380,9 +390,26 @@ Cache-miss guards (NOT FROM-CACHE):
   Flow's business). Multi-module only: Flow reads `META-INF/frontend` only
   from jars, so in a single-module app's own resources the build fails
   ("Failed to find … in included JARs", measured on 25.4-SNAPSHOT). No
-  version gate. Runs **last**, after J: on 25.4+ J reports the defect first
+  version gate. Runs after J: on 25.4+ J reports the defect first
   (and J-1's fallback check still runs), on an older Flow J is skipped and L
   reports it.
+- **M**: the `contentSecurityPolicy` build setting (vaadin/flow#28173), on
+  every project; skipped on a Flow without it (`flow_has_csp_build_setting`
+  probes the flow-server jar, not the archive: a plugin that stops writing the
+  mode must fail M, not skip it). The mode goes into the archive's
+  `flow-build-info.json`, which `stats.json` does not cover, so
+  `assert_build_info_mode` checks it. M-1 `strict` by property
+  (NOT_FROM_CACHE), M-2 wipe and repeat (FROM-CACHE), M-3 wipe and `strict` in
+  the extension via `scripts/csp-init.gradle` (FROM-CACHE: both routes, one
+  key), M-4 no wipe and no setting (FROM-CACHE: scenario A's entry, mode
+  `off`). In the CC pass a changed mode stores an entry, a repeated one reuses
+  it. **M-4 is red** on the PR as of 06013a91 (vaadin/flow#28178): the task restores the right build
+  info, but the archive task stays UP-TO-DATE with the old mode, because the
+  plugin copies `flow-build-info.json` in from the archive task's `doFirst` and
+  deletes it after the build, so it is no input of that task. It shows only when
+  the bundle is unchanged. `shaded-jar` is red already at M-1, after a wipe,
+  but only in the CC-off pass (its CC pass is green, cause not known):
+  `shadowJar` is cacheable and restores the `off` archive. Hence M runs **last**, after L.
 
 ## CI workflow
 
